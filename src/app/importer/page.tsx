@@ -39,7 +39,7 @@ interface ActiveHedge {
 export default function ImporterPortal() {
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [currencyPair, setCurrencyPair] = useState('NGN/USD');
-  const [notional, setNotional] = useState(100000);
+  const [notional, setNotional] = useState<number | ''>(100000);
   const [duration, setDuration] = useState(90);
 
   const [rfqs, setRfqs] = useState<RFQItem[]>([]);
@@ -50,18 +50,22 @@ export default function ImporterPortal() {
   useEffect(() => {
     const socket = getRfqSocket();
 
-    socket.on('quote_broadcast', (data: { rfq: RFQItem; quote: Quote }) => {
+    const onQuoteBroadcast = (data: { rfq: RFQItem; quote: Quote }) => {
       setRfqs((prev) =>
         prev.map((item) => (item.id === data.rfq.id ? data.rfq : item))
       );
-    });
+    };
 
-    socket.on('contract_matched', (data: { rfq: RFQItem; acceptedQuote: Quote }) => {
+    const onContractMatched = (data: { rfq: RFQItem; acceptedQuote: Quote }) => {
       setRfqs((prev) => prev.filter((item) => item.id !== data.rfq.id));
-    });
+    };
+
+    socket.on('quote_broadcast', onQuoteBroadcast);
+    socket.on('contract_matched', onContractMatched);
 
     return () => {
-      socket.disconnect();
+      socket.off('quote_broadcast', onQuoteBroadcast);
+      socket.off('contract_matched', onContractMatched);
     };
   }, []);
 
@@ -73,11 +77,25 @@ export default function ImporterPortal() {
   };
 
   const handleBroadcastRfq = () => {
+    setErrorMessage(null);
+    const n = typeof notional === 'number' ? notional : NaN;
+    if (!Number.isFinite(n) || n <= 0 || !Number.isInteger(n)) {
+      setErrorMessage('Notional must be a positive whole number.');
+      return;
+    }
+    if (n > 100000000) {
+      setErrorMessage('Notional exceeds the maximum allowed (100,000,000 USDC).');
+      return;
+    }
+    if (![30, 60, 90].includes(Number(duration))) {
+      setErrorMessage('Duration must be 30, 60, or 90 days.');
+      return;
+    }
     const socket = getRfqSocket();
     const payload = {
       importerAddress: walletAddress || 'GDF...IMPORTER_DEFAULT',
       currencyPair,
-      notionalUsd: notional,
+      notionalUsd: n,
       maturityDays: duration,
     };
 
@@ -197,7 +215,14 @@ export default function ImporterPortal() {
               <input
                 type="number"
                 value={notional}
-                onChange={(e) => setNotional(Number(e.target.value))}
+                min={1}
+                max={100000000}
+                step={1}
+                required
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setNotional(v === '' ? '' : Number(v));
+                }}
                 className="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 text-white focus:outline-none focus:border-sky-500"
               />
             </div>

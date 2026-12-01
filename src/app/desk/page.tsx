@@ -42,9 +42,10 @@ export default function DeskTerminal() {
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [rfqs, setRfqs] = useState<RFQItem[]>([]);
   const [selectedRfq, setSelectedRfq] = useState<RFQItem | null>(null);
-  const [strikeRate, setStrikeRate] = useState<number>(1550);
-  const [premiumPercent, setPremiumPercent] = useState<number>(2.5);
+  const [strikeRate, setStrikeRate] = useState<number | ''>(1550);
+  const [premiumPercent, setPremiumPercent] = useState<number | ''>(2.5);
   const [matchedEscrows, setMatchedEscrows] = useState<MatchedEscrow[]>([]);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
 
   useEffect(() => {
     const socket = getRfqSocket();
@@ -55,11 +56,11 @@ export default function DeskTerminal() {
       }
     });
 
-    socket.on('rfq_broadcast', (newRfq: RFQItem) => {
+    const onRfqBroadcast = (newRfq: RFQItem) => {
       setRfqs((prev) => [newRfq, ...prev]);
-    });
+    };
 
-    socket.on('contract_matched', (data: { rfq: RFQItem; acceptedQuote: AcceptedQuote }) => {
+    const onContractMatched = (data: { rfq: RFQItem; acceptedQuote: AcceptedQuote }) => {
       setRfqs((prev) => prev.filter((item) => item.id !== data.rfq.id));
       if (data.acceptedQuote.deskAddress !== walletAddress) return;
 
@@ -77,28 +78,31 @@ export default function DeskTerminal() {
           status: 'AWAITING_ESCROW',
         },
       ]);
-    });
+    };
 
-    socket.on(
-      'escrow_created',
-      (data: { rfqId: string; quoteId: string; contractId: string; txHash: string }) => {
-        setMatchedEscrows((prev) =>
-          prev.map((escrow) =>
-            escrow.rfqId === data.rfqId && escrow.quoteId === data.quoteId
-              ? {
-                  ...escrow,
-                  contractId: data.contractId,
-                  creationTxHash: data.txHash,
-                  status: 'READY_TO_FUND',
-                }
-              : escrow,
-          ),
-        );
-      },
-    );
+    const onEscrowCreated = (data: { rfqId: string; quoteId: string; contractId: string; txHash: string }) => {
+      setMatchedEscrows((prev) =>
+        prev.map((escrow) =>
+          escrow.rfqId === data.rfqId && escrow.quoteId === data.quoteId
+            ? {
+                ...escrow,
+                contractId: data.contractId,
+                creationTxHash: data.txHash,
+                status: 'READY_TO_FUND',
+              }
+            : escrow,
+        ),
+      );
+    };
+
+    socket.on('rfq_broadcast', onRfqBroadcast);
+    socket.on('contract_matched', onContractMatched);
+    socket.on('escrow_created', onEscrowCreated);
 
     return () => {
-      socket.disconnect();
+      socket.off('rfq_broadcast', onRfqBroadcast);
+      socket.off('contract_matched', onContractMatched);
+      socket.off('escrow_created', onEscrowCreated);
     };
   }, [walletAddress]);
 
@@ -147,27 +151,48 @@ export default function DeskTerminal() {
   };
 
   const handleOpenQuoteModal = (rfq: RFQItem) => {
+    setQuoteError(null);
     setSelectedRfq(rfq);
     if (rfq.currencyPair === 'NGN/USD') setStrikeRate(1550);
     else if (rfq.currencyPair === 'ARS/USD') setStrikeRate(950);
     else setStrikeRate(4000);
+    setPremiumPercent(2.5);
   };
 
   const handleSubmitQuote = () => {
     if (!selectedRfq) return;
+    setQuoteError(null);
+    const sr = typeof strikeRate === 'number' ? strikeRate : NaN;
+    const pp = typeof premiumPercent === 'number' ? premiumPercent : NaN;
+    if (!Number.isFinite(sr) || sr <= 0) {
+      setQuoteError('Strike rate must be a positive number.');
+      return;
+    }
+    if (sr > 1000000) {
+      setQuoteError('Strike rate exceeds the maximum allowed (1,000,000).');
+      return;
+    }
+    if (!Number.isFinite(pp) || pp <= 0) {
+      setQuoteError('Premium percent must be a positive number.');
+      return;
+    }
+    if (pp > 100) {
+      setQuoteError('Premium percent cannot exceed 100%.');
+      return;
+    }
     const socket = getRfqSocket();
 
     const payload = {
       rfqId: selectedRfq.id,
       deskAddress: walletAddress || 'GCD...DESK_DEFAULT',
-      strikeRate,
-      premiumPercent,
+      strikeRate: sr,
+      premiumPercent: pp,
       deskMarginUsd: Math.round(selectedRfq.notionalUsd * MARGIN_RATIO),
     };
 
     socket.emit('submit_quote', payload, () => {
       setSelectedRfq(null);
-      alert(`Quote submitted for ${selectedRfq.currencyPair} at strike ${strikeRate}!`);
+      alert(`Quote submitted for ${selectedRfq.currencyPair} at strike ${sr}!`);
     });
   };
 
@@ -307,7 +332,7 @@ export default function DeskTerminal() {
             <div className="flex justify-between items-center">
               <h3 className="text-lg font-bold text-white">Submit Quote for {selectedRfq.currencyPair}</h3>
               <button
-                onClick={() => setSelectedRfq(null)}
+                onClick={() => { setSelectedRfq(null); setQuoteError(null); }}
                 className="text-slate-400 hover:text-white"
               >
                 ✕
@@ -315,6 +340,11 @@ export default function DeskTerminal() {
             </div>
 
             <div className="space-y-4">
+              {quoteError && (
+                <div className="bg-red-950/50 border border-red-900 text-red-400 text-xs px-3 py-2 rounded-lg">
+                  {quoteError}
+                </div>
+              )}
               <div className="bg-slate-950 p-3 rounded-lg text-xs space-y-1 text-slate-400">
                 <div>Notional: <span className="text-white font-semibold">{formatCurrency(selectedRfq.notionalUsd)}</span></div>
                 <div>Tenor: <span className="text-white font-semibold">{selectedRfq.maturityDays} Days</span></div>
@@ -325,7 +355,14 @@ export default function DeskTerminal() {
                 <input
                   type="number"
                   value={strikeRate}
-                  onChange={(e) => setStrikeRate(Number(e.target.value))}
+                  min={0.0001}
+                  max={1000000}
+                  step="any"
+                  required
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setStrikeRate(v === '' ? '' : Number(v));
+                  }}
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 text-white focus:outline-none focus:border-sky-500"
                 />
               </div>
@@ -334,9 +371,15 @@ export default function DeskTerminal() {
                 <label className="block text-xs font-medium text-slate-400 mb-1">Premium Fee (%)</label>
                 <input
                   type="number"
-                  step="0.1"
                   value={premiumPercent}
-                  onChange={(e) => setPremiumPercent(Number(e.target.value))}
+                  min={0.01}
+                  max={100}
+                  step="0.01"
+                  required
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setPremiumPercent(v === '' ? '' : Number(v));
+                  }}
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 text-white focus:outline-none focus:border-sky-500"
                 />
               </div>
@@ -344,7 +387,7 @@ export default function DeskTerminal() {
               <div className="flex gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setSelectedRfq(null)}
+                  onClick={() => { setSelectedRfq(null); setQuoteError(null); }}
                   className="w-1/2 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-sm"
                 >
                   Cancel
