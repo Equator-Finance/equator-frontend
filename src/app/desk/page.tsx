@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { connectFreighter, formatAddress, formatCurrency } from '@/lib/stellar';
-import { emitRfqEvent, getRfqSocket, useRfqSocketConnected } from '@/lib/socket';
+import { emitRfqEvent, getRfqSocket, identifyRfqSocket, useRfqSocketConnected } from '@/lib/socket';
 import {
   PREMIUM_PERCENT_MAX,
   STRIKE_RATE_MAX,
@@ -63,6 +63,10 @@ export default function DeskTerminal() {
 
   useEffect(() => {
     const socket = getRfqSocket();
+
+    // Identify before fetching so the backend scopes quotes to this desk and
+    // adds it to the desk room for live RFQ broadcasts. Emits are ordered.
+    if (walletAddress) identifyRfqSocket(walletAddress, 'MARKET_MAKER');
 
     socket.emit('get_open_rfqs', (openRfqs: RFQItem[]) => {
       if (Array.isArray(openRfqs)) {

@@ -26,6 +26,25 @@ export function getRfqSocket(): Socket {
   return rfqSocket;
 }
 
+export type RfqRole = 'IMPORTER' | 'MARKET_MAKER';
+
+/**
+ * Tells the backend which wallet/role this socket belongs to so it joins the
+ * right rooms (the gateway only delivers quotes/matches to the counterparties
+ * and RFQ broadcasts to desks). The identity is also stored in the handshake
+ * `auth`, so it's re-sent automatically after a reconnect.
+ *
+ * NOTE: this is a client-asserted identity until signed wallet auth lands
+ * (equator-backend issue #1).
+ */
+export function identifyRfqSocket(walletAddress: string, role: RfqRole): void {
+  const socket = getRfqSocket();
+  socket.auth = { walletAddress, role };
+  if (socket.connected) {
+    socket.emit('authenticate', { walletAddress, role });
+  }
+}
+
 interface GatewayAck {
   status?: 'SUCCESS' | 'ERROR';
   message?: string;

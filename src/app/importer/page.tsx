@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { connectFreighter, formatAddress, formatCurrency } from '@/lib/stellar';
-import { emitRfqEvent, getRfqSocket, useRfqSocketConnected } from '@/lib/socket';
+import { emitRfqEvent, getRfqSocket, identifyRfqSocket, useRfqSocketConnected } from '@/lib/socket';
 import {
   NOTIONAL_MAX_USD,
   NOTIONAL_MIN_USD,
@@ -59,6 +59,10 @@ export default function ImporterPortal() {
   const notionalError = validateNotional(notional);
   const rfqFormError = notionalError ?? validateMaturityDays(duration);
   const canBroadcast = Boolean(walletAddress) && !rfqFormError && !isBroadcasting;
+
+  useEffect(() => {
+    if (walletAddress) identifyRfqSocket(walletAddress, 'IMPORTER');
+  }, [walletAddress]);
 
   useEffect(() => {
     const socket = getRfqSocket();
