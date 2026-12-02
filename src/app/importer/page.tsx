@@ -243,10 +243,14 @@ export default function ImporterPortal() {
                   notionalError ? 'border-red-700 focus:border-red-500' : 'border-slate-800 focus:border-sky-500'
                 }`}
               />
-              {notionalError && (
+              {notionalError ? (
                 <p id="rfq-notional-error" className="mt-1 text-xs text-red-400">
                   {notionalError}
                 </p>
+              ) : (
+                notional !== '' && (
+                  <p className="mt-1 text-xs text-slate-500">{formatCurrency(notional)} USDC</p>
+                )
               )}
             </div>
 
