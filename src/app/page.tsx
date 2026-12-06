@@ -56,7 +56,7 @@ const CHECKLIST = [
   {
     title: 'Fund your account',
     body: 'Friendbot sends free testnet XLM to cover transaction fees.',
-    href: 'https://lab.stellar.org/account/fund?$=network$id=testnet',
+    href: 'https://lab.stellar.org/account/fund',
     link: 'Open Friendbot',
   },
   {

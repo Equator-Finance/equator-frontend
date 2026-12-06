@@ -44,7 +44,7 @@ function ratePath(seed: number, strike: number, settlement: number): number[] {
   return walk.map((w, i) => strike * (1 + w + ((target - end) * i) / (POINTS - 1)));
 }
 
-/** Mirrors settlement_payouts in the escrow contract (floor division, clamped to collateral). */
+/** Same formula as settlement_payouts in the escrow contract, clamped to posted collateral. */
 function payouts(notional: number, strike: number, settlement: number) {
   const margin = notional * MARGIN_RATIO;
   const pool = margin * 2;
@@ -180,6 +180,7 @@ export default function ForwardTicket() {
             max={25}
             step={1}
             value={move}
+            aria-valuetext={`${rate(settlement, corridor.decimals)} ${corridor.code} per USD, ${move > 0 ? 'up' : move < 0 ? 'down' : 'unchanged'} ${Math.abs(move)}%`}
             onChange={(e) => setMove(Number(e.target.value))}
             className="mt-2 w-full accent-eq-ledger"
           />
