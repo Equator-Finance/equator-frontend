@@ -4,9 +4,20 @@ import { Inter } from 'next/font/google';
 
 const inter = Inter({ subsets: ['latin'] });
 
+const description =
+  'Equator lets businesses in emerging markets lock the exchange rate on future dollar payments. Importers and liquidity desks post USDC collateral, and a Stellar smart contract settles the difference at maturity.';
+
 export const metadata: Metadata = {
-  title: 'Equator Finance | B2B FX Forward Protocol on Stellar',
-  description: 'Decentralized NDF marketplace locking future exchange rates in USDC.',
+  metadataBase: new URL('https://equator-frontend.onrender.com'),
+  title: 'Equator Finance | Lock tomorrow’s exchange rate today',
+  description,
+  openGraph: {
+    title: 'Equator Finance',
+    description,
+    type: 'website',
+    siteName: 'Equator Finance',
+  },
+  twitter: { card: 'summary', title: 'Equator Finance', description },
 };
 
 export default function RootLayout({
