@@ -238,8 +238,23 @@ export default function ImporterPortal() {
 
     const socket = getRfqSocket();
     // An already-accepted RFQ (restored after a refresh) only needs its escrow.
+    // Otherwise the backend must confirm the accept (ownership, state, no lost
+    // race) before any margin is locked on-chain.
     if (!isAwaitingEscrow(rfq)) {
-      socket.emit('accept_quote', { rfqId: rfq.id, quoteId: quote.id });
+      try {
+        const res = await emitRfqEvent<{ result?: { rfq?: RFQItem } }>('accept_quote', {
+          rfqId: rfq.id,
+          quoteId: quote.id,
+        });
+        const accepted = res.result?.rfq ?? { ...rfq, status: 'ACCEPTED' };
+        // Keep it as ACCEPTED so a failed escrow can be retried without re-accepting.
+        setRfqs((prev) => prev.map((item) => (item.id === rfq.id ? accepted : item)));
+      } catch (error) {
+        console.error('Failed to accept quote:', error);
+        setErrorMessage(error instanceof Error ? error.message : 'Failed to accept the quote.');
+        setPendingQuoteId(null);
+        return;
+      }
     }
 
     try {
