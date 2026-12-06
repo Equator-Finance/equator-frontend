@@ -1,12 +1,15 @@
 import Link from 'next/link';
-import { Schibsted_Grotesk } from 'next/font/google';
+import localFont from 'next/font/local';
 import ForwardTicket from '@/components/landing/ForwardTicket';
 import { MARGIN_RATIO } from '@/lib/terms';
 
-const display = Schibsted_Grotesk({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+// Self-hosted (OFL, via @fontsource-variable) so builds don't depend on
+// fetching Google Fonts, which intermittently failed in CI.
+const display = localFont({
+  src: '../../node_modules/@fontsource-variable/schibsted-grotesk/files/schibsted-grotesk-latin-wght-normal.woff2',
+  weight: '400 900',
   variable: '--font-display',
+  display: 'swap',
 });
 
 const GITHUB = 'https://github.com/Equator-Finance';
