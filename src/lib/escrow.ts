@@ -28,8 +28,10 @@ export function rateToFixedPoint(rate: number): bigint {
   return BigInt(Math.round(rate * 10 ** RATE_DECIMALS));
 }
 
-function requiredEnv(name: string): string {
-  const value = process.env[name];
+// Next.js only inlines NEXT_PUBLIC_* vars into the browser bundle when they are
+// read with a literal `process.env.NAME`; a dynamic `process.env[name]` is
+// always undefined client-side. Callers must pass the value read statically.
+function requiredEnv(name: string, value: string | undefined): string {
   if (!value) {
     throw new Error(
       `Missing ${name}. Set it in equator-frontend/.env.local before funding an escrow on-chain.`,
@@ -44,7 +46,10 @@ export function getEscrowConfig() {
     networkPassphrase:
       process.env.NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE ||
       'Test SDF Network ; September 2015',
-    escrowContractId: requiredEnv('NEXT_PUBLIC_ESCROW_CONTRACT_ID'),
+    escrowContractId: requiredEnv(
+      'NEXT_PUBLIC_ESCROW_CONTRACT_ID',
+      process.env.NEXT_PUBLIC_ESCROW_CONTRACT_ID,
+    ),
   };
 }
 
@@ -194,7 +199,10 @@ export async function getForwardOnChain(
   const rpcUrl = process.env.NEXT_PUBLIC_SOROBAN_RPC_URL || 'https://soroban-testnet.stellar.org';
   const networkPassphrase =
     process.env.NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE || 'Test SDF Network ; September 2015';
-  const escrowContractId = requiredEnv('NEXT_PUBLIC_ESCROW_CONTRACT_ID');
+  const escrowContractId = requiredEnv(
+      'NEXT_PUBLIC_ESCROW_CONTRACT_ID',
+      process.env.NEXT_PUBLIC_ESCROW_CONTRACT_ID,
+    );
   const server = getServer(rpcUrl);
 
   // Simulation does not check the sequence number, so a placeholder account is enough.
