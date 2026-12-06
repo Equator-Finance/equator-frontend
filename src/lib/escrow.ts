@@ -45,8 +45,6 @@ export function getEscrowConfig() {
       process.env.NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE ||
       'Test SDF Network ; September 2015',
     escrowContractId: requiredEnv('NEXT_PUBLIC_ESCROW_CONTRACT_ID'),
-    usdcTokenId: requiredEnv('NEXT_PUBLIC_USDC_TOKEN_ID'),
-    oracleAddress: requiredEnv('NEXT_PUBLIC_ORACLE_ADDRESS'),
   };
 }
 
@@ -114,13 +112,12 @@ export interface CreateForwardParams {
 export async function createForwardOnChain(
   params: CreateForwardParams,
 ): Promise<{ txHash: string; contractId: string }> {
-  const { usdcTokenId, oracleAddress } = getEscrowConfig();
+  // The USDC token and settlement oracle are fixed by the escrow's admin config
+  // (set at deploy), so they are no longer passed per forward.
   const maturityTimestamp = BigInt(Math.floor(Date.now() / 1000) + params.maturityDays * 86400);
 
   const args = [
     new Address(params.importerPublicKey).toScVal(),
-    new Address(usdcTokenId).toScVal(),
-    new Address(oracleAddress).toScVal(),
     nativeToScVal(params.currencyPair, { type: 'string' }),
     nativeToScVal(usdToTokenAmount(params.notionalUsd), { type: 'i128' }),
     nativeToScVal(rateToFixedPoint(params.strikeRate), { type: 'u128' }),
