@@ -10,6 +10,7 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@fontsource-variable/schibsted-grotesk": "^5.3.1",
     "@stellar/freighter-api": "^2.0.0",
     "@stellar/stellar-sdk": "^11.0.0",
     "clsx": "^2.0.0",
