@@ -14,8 +14,7 @@ import { signTransaction } from '@stellar/freighter-api';
 /** Stellar/Soroban USDC (SAC) amounts use 7 decimal places, matching classic asset precision. */
 export const USDC_DECIMALS = 7;
 
-/** Both counterparties post this fraction of the notional as initial margin. */
-export const MARGIN_RATIO = 0.1;
+export { MARGIN_RATIO } from './terms';
 
 /** FX rates are stored on-chain as fixed-point u128 with 4 decimal places (e.g. 1550.0000). */
 export const RATE_DECIMALS = 4;
