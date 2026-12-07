@@ -37,12 +37,14 @@ export type RfqRole = 'IMPORTER' | 'MARKET_MAKER';
  * NOTE: this is a client-asserted identity until signed wallet auth lands
  * (equator-backend issue #1).
  */
-export function identifyRfqSocket(walletAddress: string, role: RfqRole): void {
+export async function identifyRfqSocket(walletAddress: string, role: RfqRole): Promise<void> {
   const socket = getRfqSocket();
   socket.auth = { walletAddress, role };
-  if (socket.connected) {
-    socket.emit('authenticate', { walletAddress, role });
-  }
+  // Wait for the ack: the gateway validates `authenticate` asynchronously, so a
+  // request sent right after it (e.g. get_open_rfqs) can otherwise be answered
+  // before the wallet is known and come back with every quote filtered out.
+  // If the socket isn't connected yet the emit is buffered and sent on connect.
+  await emitRfqEvent('authenticate', { walletAddress, role });
 }
 
 interface GatewayAck {

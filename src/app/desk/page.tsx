@@ -1,8 +1,23 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import Link from 'next/link';
-import { connectFreighter, formatAddress, formatCurrency } from '@/lib/stellar';
+import { formatCurrency } from '@/lib/stellar';
+import { useWallet } from '@/lib/useWallet';
+import AppShell from '@/components/AppShell';
+import {
+  Address,
+  Button,
+  EmptyState,
+  Field,
+  Notice,
+  Panel,
+  StatusBadge,
+  Tone,
+  TxLink,
+  inputClass,
+  tableCell,
+  tableHead,
+} from '@/components/ui';
 import { emitRfqEvent, getRfqSocket, identifyRfqSocket, useRfqSocketConnected } from '@/lib/socket';
 import {
   PREMIUM_PERCENT_MAX,
@@ -64,6 +79,28 @@ interface MatchedEscrow {
   fundingTxHash?: string;
 }
 
+const ESCROW_STATUS: Record<MatchedEscrow['status'], { label: string; tone: Tone }> = {
+  AWAITING_ESCROW: { label: 'Waiting for importer deposit', tone: 'pending' },
+  READY_TO_FUND: { label: 'Ready to fund', tone: 'action' },
+  FUNDING: { label: 'Depositing…', tone: 'action' },
+  ACTIVE: { label: 'Active', tone: 'good' },
+  SETTLED: { label: 'Settled', tone: 'neutral' },
+  CANCELLED: { label: 'Cancelled', tone: 'neutral' },
+  DEFAULTED: { label: 'Defaulted', tone: 'bad' },
+  ERROR: { label: 'Funding failed', tone: 'bad' },
+};
+
+/** Starting point for the quote form; desks overwrite it with their own price. */
+const SUGGESTED_RATES: Record<string, number> = {
+  'NGN/USD': 1550,
+  'ARS/USD': 950,
+  'COP/USD': 4100,
+  'BRL/USD': 5.6,
+};
+
+const formatRate = (n: number | string) =>
+  Number(n).toLocaleString('en-US', { maximumFractionDigits: 4 });
+
 /** RFQ states a desk can still quote on. */
 const QUOTABLE_RFQ_STATUSES = new Set(['OPEN', 'QUOTED']);
 
@@ -113,7 +150,8 @@ function awaitingEscrowsFrom(rfqs: RFQItem[], deskAddress: string): MatchedEscro
 }
 
 export default function DeskTerminal() {
-  const [walletAddress, setWalletAddress] = useState<string | null>(null);
+  const { walletAddress, isConnecting, connectError, clearConnectError, connect } = useWallet();
+  const [quoteNotice, setQuoteNotice] = useState<string | null>(null);
   const [rfqs, setRfqs] = useState<RFQItem[]>([]);
   const [selectedRfq, setSelectedRfq] = useState<RFQItem | null>(null);
   const [strikeRate, setStrikeRate] = useState<number | ''>(1550);
@@ -134,15 +172,18 @@ export default function DeskTerminal() {
   useEffect(() => {
     const socket = getRfqSocket();
 
-    // Identify before fetching so the backend scopes quotes to this desk and
-    // adds it to the desk room for live RFQ broadcasts. Emits are ordered.
-    if (walletAddress) identifyRfqSocket(walletAddress, 'MARKET_MAKER');
-
     let cancelled = false;
     setLoadError(null);
     setIsLoadingRfqs(true);
 
-    emitRfqEvent<RFQItem[]>('get_open_rfqs', {})
+    // Identify (and wait for the ack) before fetching so the backend scopes
+    // quotes to this desk and adds it to the desk room for live RFQ broadcasts.
+    const identified = walletAddress
+      ? identifyRfqSocket(walletAddress, 'MARKET_MAKER')
+      : Promise.resolve();
+
+    identified
+      .then(() => emitRfqEvent<RFQItem[]>('get_open_rfqs', {}))
       .then((allRfqs) => {
         if (cancelled || !Array.isArray(allRfqs)) return;
         setRfqs(allRfqs.filter((r) => QUOTABLE_RFQ_STATUSES.has(r.status)));
@@ -301,19 +342,10 @@ export default function DeskTerminal() {
     }
   };
 
-  const handleConnectWallet = async () => {
-    const pubKey = await connectFreighter();
-    if (pubKey) {
-      setWalletAddress(pubKey);
-    }
-  };
-
   const handleOpenQuoteModal = (rfq: RFQItem) => {
     setQuoteError(null);
     setSelectedRfq(rfq);
-    if (rfq.currencyPair === 'NGN/USD') setStrikeRate(1550);
-    else if (rfq.currencyPair === 'ARS/USD') setStrikeRate(950);
-    else setStrikeRate(4000);
+    setStrikeRate(SUGGESTED_RATES[rfq.currencyPair] ?? '');
     setPremiumPercent(2.5);
   };
 
@@ -321,6 +353,15 @@ export default function DeskTerminal() {
     setSelectedRfq(null);
     setQuoteError(null);
   };
+
+  useEffect(() => {
+    if (!selectedRfq) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeQuoteModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedRfq]);
 
   const handleSubmitQuote = async () => {
     if (!selectedRfq) return;
@@ -341,7 +382,9 @@ export default function DeskTerminal() {
         deskMarginUsd: Math.round(selectedRfq.notionalUsd * MARGIN_RATIO),
       });
       closeQuoteModal();
-      alert(`Quote submitted for ${selectedRfq.currencyPair} at strike ${strikeRate}!`);
+      setQuoteNotice(
+        `Quote sent: ${formatRate(strikeRate)} on ${formatCurrency(Number(selectedRfq.notionalUsd))} ${selectedRfq.currencyPair}. You’ll see it under Won trades if the importer accepts.`,
+      );
     } catch (error) {
       setQuoteError(error instanceof Error ? error.message : 'Failed to submit quote.');
     } finally {
@@ -350,185 +393,198 @@ export default function DeskTerminal() {
   };
 
   return (
-    <div className="min-h-screen p-8 max-w-6xl mx-auto space-y-8">
-      <div className="flex justify-between items-center border-b border-slate-800 pb-4">
-        <div>
-          <h1 className="text-3xl font-bold text-white">OTC Market Maker Terminal</h1>
-          <p className="text-slate-400 text-sm">Quote RFQs and manage institutional liquidity</p>
-        </div>
-        <div className="flex items-center gap-4">
-          <span
-            className={`text-xs ${socketConnected ? 'text-emerald-400' : 'text-amber-400'}`}
-            role="status"
-          >
-            {socketConnected ? 'RFQ server connected' : 'Connecting to RFQ server…'}
-          </span>
-          {walletAddress ? (
-            <div className="bg-slate-900 border border-slate-800 px-4 py-2 rounded-xl text-sky-400 font-mono text-xs">
-              🔵 Desk: {formatAddress(walletAddress)}
-            </div>
+    <AppShell
+      active="/desk"
+      title="Desk terminal"
+      description="Quote incoming forward requests and fund your side of the trades you win."
+      walletAddress={walletAddress}
+      walletLabel="Desk"
+      isConnecting={isConnecting}
+      onConnect={connect}
+      socketConnected={socketConnected}
+    >
+      <div className="space-y-6">
+        {(connectError || loadError || quoteNotice) && (
+          <div className="space-y-3">
+            {connectError && (
+              <Notice tone="error" onDismiss={clearConnectError}>
+                {connectError}
+              </Notice>
+            )}
+            {loadError && (
+              <Notice tone="error" onDismiss={() => setLoadError(null)}>
+                {loadError}
+              </Notice>
+            )}
+            {quoteNotice && (
+              <Notice tone="success" onDismiss={() => setQuoteNotice(null)}>
+                {quoteNotice}
+              </Notice>
+            )}
+          </div>
+        )}
+
+        <Panel
+          title="Incoming requests"
+          description="Importers waiting for a forward rate. New requests appear live."
+          actions={<StatusBadge tone="neutral">{rfqs.length} open</StatusBadge>}
+        >
+          {rfqs.length === 0 ? (
+            <EmptyState title={isLoadingRfqs ? 'Loading requests…' : 'No open requests'}>
+              {isLoadingRfqs ? undefined : 'New requests from importers will appear here the moment they are sent.'}
+            </EmptyState>
           ) : (
-            <button
-              onClick={handleConnectWallet}
-              className="bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-md transition-all"
-            >
-              Connect Desk Wallet
-            </button>
+            <div className="relative overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className={tableHead}>
+                  <tr>
+                    <th scope="col" className={`${tableCell} font-medium`}>Importer</th>
+                    <th scope="col" className={`${tableCell} font-medium`}>Currency</th>
+                    <th scope="col" className={`${tableCell} font-medium`}>Amount</th>
+                    <th scope="col" className={`${tableCell} font-medium`}>Pays in</th>
+                    <th scope="col" className={`${tableCell} font-medium`}>Status</th>
+                    <th scope="col" className={tableCell}><span className="sr-only">Action</span></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-eq-line">
+                  {rfqs.map((rfq) => (
+                    <tr key={rfq.id}>
+                      <td className={tableCell}>
+                        <Address value={rfq.importerAddress} />
+                      </td>
+                      <td className={`${tableCell} font-medium`}>{rfq.currencyPair}</td>
+                      <td className={tableCell}>{formatCurrency(Number(rfq.notionalUsd))}</td>
+                      <td className={tableCell}>{rfq.maturityDays} days</td>
+                      <td className={tableCell}>
+                        <StatusBadge tone={rfq.status === 'QUOTED' ? 'neutral' : 'pending'}>
+                          {rfq.status === 'QUOTED' ? 'Has quotes' : 'Needs a quote'}
+                        </StatusBadge>
+                      </td>
+                      <td className={`${tableCell} text-right`}>
+                        <Button
+                          size="sm"
+                          onClick={() => handleOpenQuoteModal(rfq)}
+                          disabled={!walletAddress}
+                          title={walletAddress ? undefined : 'Connect your wallet to quote'}
+                        >
+                          Quote
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
-          <Link href="/" className="text-slate-400 hover:text-white text-sm">
-            ← Home
-          </Link>
-        </div>
-      </div>
+          {!walletAddress && rfqs.length > 0 && (
+            <p className="border-t border-eq-line px-5 py-3 text-sm text-eq-muted sm:px-6">
+              Connect your wallet to quote on these requests.
+            </p>
+          )}
+        </Panel>
 
-      {loadError && (
-        <div className="bg-red-950/50 border border-red-900 text-red-400 text-sm px-4 py-3 rounded-xl">
-          {loadError}
-        </div>
-      )}
-
-      <div className="bg-slate-900/80 p-6 rounded-2xl border border-slate-800 space-y-4">
-        <h2 className="text-xl font-semibold text-white">Live RFQ Order Flow</h2>
-        {rfqs.length === 0 ? (
-          <div className="text-slate-500 text-sm text-center py-12 border border-dashed border-slate-800 rounded-xl">
-            {isLoadingRfqs ? 'Loading RFQs…' : 'Waiting for live RFQs broadcasted by importers...'}
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-slate-400">
-              <thead className="bg-slate-950 text-slate-300 uppercase text-xs">
-                <tr>
-                  <th className="p-3">RFQ ID</th>
-                  <th className="p-3">Importer</th>
-                  <th className="p-3">Pair</th>
-                  <th className="p-3">Notional (USDC)</th>
-                  <th className="p-3">Maturity</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rfqs.map((rfq) => (
-                  <tr key={rfq.id} className="border-b border-slate-800/50 hover:bg-slate-800/30">
-                    <td className="p-3 font-mono text-sky-400">{rfq.id}</td>
-                    <td className="p-3 font-mono text-xs">{formatAddress(rfq.importerAddress)}</td>
-                    <td className="p-3 font-semibold text-white">{rfq.currencyPair}</td>
-                    <td className="p-3">{formatCurrency(rfq.notionalUsd)}</td>
-                    <td className="p-3">{rfq.maturityDays} Days</td>
-                    <td className="p-3 text-emerald-400 font-semibold">{rfq.status}</td>
-                    <td className="p-3 text-right">
-                      <button
-                        onClick={() => handleOpenQuoteModal(rfq)}
-                        disabled={!walletAddress}
-                        title={walletAddress ? undefined : 'Connect your desk wallet to quote'}
-                        className="px-4 py-2 bg-sky-600 hover:bg-sky-500 disabled:bg-slate-700 disabled:text-slate-400 disabled:cursor-not-allowed text-white rounded-lg text-xs font-semibold shadow transition-all"
-                      >
-                        Quote Rate
-                      </button>
-                    </td>
+        <Panel
+          title="Won trades"
+          description="When an importer accepts your quote and deposits, fund your collateral to activate the forward."
+        >
+          {matchedEscrows.length === 0 ? (
+            <EmptyState title={isLoadingEscrows ? 'Loading your trades…' : 'No won trades yet'}>
+              {isLoadingEscrows ? undefined : 'Trades appear here when an importer accepts one of your quotes.'}
+            </EmptyState>
+          ) : (
+            <div className="relative overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className={tableHead}>
+                  <tr>
+                    <th scope="col" className={`${tableCell} font-medium`}>Contract</th>
+                    <th scope="col" className={`${tableCell} font-medium`}>Currency</th>
+                    <th scope="col" className={`${tableCell} font-medium`}>Amount</th>
+                    <th scope="col" className={`${tableCell} font-medium`}>Locked rate</th>
+                    <th scope="col" className={`${tableCell} font-medium`}>Your collateral</th>
+                    <th scope="col" className={`${tableCell} font-medium`}>Status</th>
+                    <th scope="col" className={tableCell}><span className="sr-only">Action</span></th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      <div className="bg-slate-900/80 p-6 rounded-2xl border border-slate-800 space-y-4">
-        <h2 className="text-xl font-semibold text-white">Matched Forwards — Escrow Funding</h2>
-        {matchedEscrows.length === 0 ? (
-          <div className="text-slate-500 text-sm text-center py-8">
-            {isLoadingEscrows
-              ? 'Loading your matched forwards…'
-              : 'No matched quotes yet. Once an importer accepts your quote, fund your margin here.'}
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-slate-400">
-              <thead className="bg-slate-950 text-slate-300 uppercase text-xs">
-                <tr>
-                  <th className="p-3">Contract ID</th>
-                  <th className="p-3">Pair</th>
-                  <th className="p-3">Notional</th>
-                  <th className="p-3">Your Margin</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {matchedEscrows.map((escrow) => (
-                  <tr key={escrow.quoteId} className="border-b border-slate-800/50">
-                    <td className="p-3 font-mono text-sky-400">{escrow.contractId ?? '—'}</td>
-                    <td className="p-3 font-semibold text-white">{escrow.currencyPair}</td>
-                    <td className="p-3">{formatCurrency(escrow.notionalUsd)}</td>
-                    <td className="p-3">{formatCurrency(escrow.deskMarginUsd)}</td>
-                    <td className="p-3">
-                      {escrow.status === 'ERROR' ? (
-                        <span className="text-red-400 font-semibold">{escrow.errorMessage}</span>
-                      ) : (
-                        <span className="text-emerald-400 font-semibold">
-                          {
-                            {
-                              AWAITING_ESCROW: 'Awaiting Importer Escrow',
-                              READY_TO_FUND: 'Ready to Fund',
-                              FUNDING: 'Depositing…',
-                              ACTIVE: 'Active (Funded)',
-                              SETTLED: 'Settled',
-                              CANCELLED: 'Cancelled',
-                              DEFAULTED: 'Defaulted',
-                            }[escrow.status]
-                          }
-                        </span>
-                      )}
-                    </td>
-                    <td className="p-3 text-right">
-                      <button
-                        onClick={() => handleFundEscrow(escrow)}
-                        disabled={escrow.status !== 'READY_TO_FUND' && escrow.status !== 'ERROR'}
-                        className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:cursor-not-allowed text-white rounded-lg text-xs font-semibold shadow transition-all"
-                      >
-                        {escrow.status === 'ACTIVE' || escrow.status === 'SETTLED' ? 'Funded' : 'Fund Escrow'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </thead>
+                <tbody className="divide-y divide-eq-line">
+                  {matchedEscrows.map((escrow) => {
+                    const status = ESCROW_STATUS[escrow.status];
+                    const canFund = escrow.status === 'READY_TO_FUND' || escrow.status === 'ERROR';
+                    return (
+                      <tr key={escrow.quoteId}>
+                        <td className={`${tableCell} font-medium`}>
+                          {escrow.contractId ? `#${escrow.contractId}` : <span className="font-normal text-eq-muted">Not created</span>}
+                        </td>
+                        <td className={tableCell}>{escrow.currencyPair}</td>
+                        <td className={tableCell}>{formatCurrency(Number(escrow.notionalUsd))}</td>
+                        <td className={`${tableCell} font-medium`}>{formatRate(escrow.strikeRate)}</td>
+                        <td className={tableCell}>{formatCurrency(Number(escrow.deskMarginUsd))}</td>
+                        <td className={tableCell}>
+                          <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+                          {escrow.status === 'ERROR' && escrow.errorMessage && (
+                            <p className="mt-1 max-w-[32ch] text-xs text-red-700">{escrow.errorMessage}</p>
+                          )}
+                        </td>
+                        <td className={`${tableCell} text-right`}>
+                          {canFund ? (
+                            <Button size="sm" onClick={() => handleFundEscrow(escrow)}>
+                              {escrow.status === 'ERROR' ? 'Try again' : 'Fund collateral'}
+                            </Button>
+                          ) : escrow.fundingTxHash ? (
+                            <TxLink hash={escrow.fundingTxHash} />
+                          ) : null}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
       </div>
 
       {selectedRfq && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl max-w-md w-full space-y-6">
-            <div className="flex justify-between items-center">
-              <h3 className="text-lg font-bold text-white">Submit Quote for {selectedRfq.currencyPair}</h3>
-              <button
-                onClick={closeQuoteModal}
-                className="text-slate-400 hover:text-white"
-              >
-                ✕
-              </button>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-eq-ink/40 p-4 backdrop-blur-[2px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeQuoteModal();
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="quote-dialog-title"
+            className="w-full max-w-md rounded-2xl border border-eq-line bg-white shadow-[0_24px_64px_-24px_rgba(14,28,25,0.45)]"
+          >
+            <div className="border-b border-eq-line px-6 py-4">
+              <h3 id="quote-dialog-title" className="text-lg font-semibold tracking-tight">
+                Quote {selectedRfq.currencyPair}
+              </h3>
+              <p className="mt-0.5 text-sm text-eq-muted">
+                {formatCurrency(Number(selectedRfq.notionalUsd))} paid in {selectedRfq.maturityDays} days
+              </p>
             </div>
 
-            <div className="space-y-4">
-              {quoteError && (
-                <div className="bg-red-950/50 border border-red-900 text-red-400 text-xs px-3 py-2 rounded-lg">
-                  {quoteError}
-                </div>
-              )}
-              <div className="bg-slate-950 p-3 rounded-lg text-xs space-y-1 text-slate-400">
-                <div>Notional: <span className="text-white font-semibold">{formatCurrency(selectedRfq.notionalUsd)}</span></div>
-                <div>Tenor: <span className="text-white font-semibold">{selectedRfq.maturityDays} Days</span></div>
-              </div>
+            <form
+              className="space-y-5 px-6 py-5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSubmitQuote();
+              }}
+            >
+              {quoteError && <Notice tone="error">{quoteError}</Notice>}
 
-              <div>
-                <label htmlFor="quote-strike" className="block text-xs font-medium text-slate-400 mb-1">
-                  Quoted Strike Rate
-                </label>
+              <Field
+                label="Forward rate"
+                htmlFor="quote-strike"
+                error={strikeRateError}
+                hint={`${selectedRfq.currencyPair.split('/')[0]} per USD at maturity`}
+              >
                 <input
                   id="quote-strike"
                   type="number"
+                  inputMode="decimal"
+                  autoFocus
                   value={strikeRate}
                   min={0.0001}
                   max={STRIKE_RATE_MAX}
@@ -537,24 +593,15 @@ export default function DeskTerminal() {
                   aria-invalid={Boolean(strikeRateError)}
                   aria-describedby={strikeRateError ? 'quote-strike-error' : undefined}
                   onChange={(e) => setStrikeRate(parseNumericInput(e.target.value))}
-                  className={`w-full bg-slate-950 border rounded-lg p-3 text-white focus:outline-none ${
-                    strikeRateError ? 'border-red-700 focus:border-red-500' : 'border-slate-800 focus:border-sky-500'
-                  }`}
+                  className={inputClass(Boolean(strikeRateError))}
                 />
-                {strikeRateError && (
-                  <p id="quote-strike-error" className="mt-1 text-xs text-red-400">
-                    {strikeRateError}
-                  </p>
-                )}
-              </div>
+              </Field>
 
-              <div>
-                <label htmlFor="quote-premium" className="block text-xs font-medium text-slate-400 mb-1">
-                  Premium Fee (%)
-                </label>
+              <Field label="Premium (%)" htmlFor="quote-premium" error={premiumError}>
                 <input
                   id="quote-premium"
                   type="number"
+                  inputMode="decimal"
                   value={premiumPercent}
                   min={0}
                   max={PREMIUM_PERCENT_MAX}
@@ -563,38 +610,29 @@ export default function DeskTerminal() {
                   aria-invalid={Boolean(premiumError)}
                   aria-describedby={premiumError ? 'quote-premium-error' : undefined}
                   onChange={(e) => setPremiumPercent(parseNumericInput(e.target.value))}
-                  className={`w-full bg-slate-950 border rounded-lg p-3 text-white focus:outline-none ${
-                    premiumError ? 'border-red-700 focus:border-red-500' : 'border-slate-800 focus:border-sky-500'
-                  }`}
+                  className={inputClass(Boolean(premiumError))}
                 />
-                {premiumError && (
-                  <p id="quote-premium-error" className="mt-1 text-xs text-red-400">
-                    {premiumError}
-                  </p>
-                )}
+              </Field>
+
+              <div className="flex justify-between gap-4 rounded-xl bg-eq-canvas px-4 py-3 text-sm">
+                <span className="text-eq-muted">Collateral if you win</span>
+                <span className="font-semibold">
+                  {formatCurrency(Math.round(Number(selectedRfq.notionalUsd) * MARGIN_RATIO))} USDC
+                </span>
               </div>
 
-              <div className="flex gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={closeQuoteModal}
-                  className="w-1/2 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium text-sm"
-                >
+              <div className="flex gap-3 pt-1">
+                <Button variant="secondary" className="flex-1" onClick={closeQuoteModal}>
                   Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSubmitQuote}
-                  disabled={!canSubmitQuote}
-                  className="w-1/2 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:bg-slate-700 disabled:text-slate-400 disabled:cursor-not-allowed text-white font-semibold text-sm shadow-lg transition-all"
-                >
-                  {isSubmittingQuote ? 'Submitting…' : 'Submit Quote'}
-                </button>
+                </Button>
+                <Button type="submit" className="flex-1" disabled={!canSubmitQuote}>
+                  {isSubmittingQuote ? 'Sending quote…' : 'Send quote'}
+                </Button>
               </div>
-            </div>
+            </form>
           </div>
         </div>
       )}
-    </div>
+    </AppShell>
   );
 }
