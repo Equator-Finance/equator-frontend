@@ -1,8 +1,24 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import Link from 'next/link';
-import { connectFreighter, formatAddress, formatCurrency } from '@/lib/stellar';
+import { formatCurrency } from '@/lib/stellar';
+import { useWallet } from '@/lib/useWallet';
+import AppShell from '@/components/AppShell';
+import {
+  Address,
+  Button,
+  EmptyState,
+  Field,
+  Notice,
+  Panel,
+  StatusBadge,
+  Tone,
+  TxLink,
+  focusRing,
+  inputClass,
+  tableCell,
+  tableHead,
+} from '@/components/ui';
 import { emitRfqEvent, getRfqSocket, identifyRfqSocket, useRfqSocketConnected } from '@/lib/socket';
 import {
   NOTIONAL_MAX_USD,
@@ -51,14 +67,24 @@ interface ActiveHedge {
   txHash?: string;
 }
 
-const HEDGE_STATUS_LABELS: Record<ForwardStatus, string> = {
-  CREATED: 'Escrow Created — Awaiting Desk Funding',
-  FUNDED: 'Funded',
-  ACTIVE: 'Active',
-  SETTLED: 'Settled',
-  DEFAULTED: 'Defaulted',
-  CANCELLED: 'Cancelled',
+const HEDGE_STATUS: Record<ForwardStatus, { label: string; tone: Tone }> = {
+  CREATED: { label: 'Waiting for desk funding', tone: 'pending' },
+  FUNDED: { label: 'Active', tone: 'good' },
+  ACTIVE: { label: 'Active', tone: 'good' },
+  SETTLED: { label: 'Settled', tone: 'neutral' },
+  DEFAULTED: { label: 'Defaulted', tone: 'bad' },
+  CANCELLED: { label: 'Cancelled', tone: 'neutral' },
 };
+
+const CURRENCY_PAIRS = [
+  { value: 'NGN/USD', label: 'Nigerian naira (NGN/USD)' },
+  { value: 'ARS/USD', label: 'Argentine peso (ARS/USD)' },
+  { value: 'COP/USD', label: 'Colombian peso (COP/USD)' },
+  { value: 'BRL/USD', label: 'Brazilian real (BRL/USD)' },
+];
+
+const formatRate = (n: number | string) =>
+  Number(n).toLocaleString('en-US', { maximumFractionDigits: 4 });
 
 /** RFQ states that still belong in the "pending" list. */
 const PENDING_RFQ_STATUSES = new Set(['OPEN', 'QUOTED']);
@@ -79,7 +105,7 @@ function toHedge(f: ForwardSummary): ActiveHedge {
 }
 
 export default function ImporterPortal() {
-  const [walletAddress, setWalletAddress] = useState<string | null>(null);
+  const { walletAddress, isConnecting, connectError, clearConnectError, connect } = useWallet();
   const [currencyPair, setCurrencyPair] = useState('NGN/USD');
   const [notional, setNotional] = useState<number | ''>(100000);
   const [duration, setDuration] = useState(90);
@@ -97,10 +123,6 @@ export default function ImporterPortal() {
   const rfqFormError = notionalError ?? validateMaturityDays(duration);
   const canBroadcast = Boolean(walletAddress) && !rfqFormError && !isBroadcasting;
 
-  useEffect(() => {
-    if (walletAddress) identifyRfqSocket(walletAddress, 'IMPORTER');
-  }, [walletAddress]);
-
   // Restore the dashboard after a refresh: this wallet's RFQs from the RFQ
   // server, and its forwards read from Soroban.
   useEffect(() => {
@@ -109,8 +131,9 @@ export default function ImporterPortal() {
     setIsLoadingRfqs(true);
     setIsLoadingHedges(true);
 
-    // Runs after the identify effect above, so the gateway returns every quote on our RFQs.
-    emitRfqEvent<RFQItem[]>('get_open_rfqs', {})
+    // Identify first (and wait for the ack) so the gateway returns every quote on our RFQs.
+    identifyRfqSocket(walletAddress, 'IMPORTER')
+      .then(() => emitRfqEvent<RFQItem[]>('get_open_rfqs', {}))
       .then((all) => {
         if (cancelled || !Array.isArray(all)) return;
         const escrowedRfqIds = new Set(loadKnownContracts(walletAddress).map((c) => c.rfqId));
@@ -194,13 +217,6 @@ export default function ImporterPortal() {
       socket.off('forward_settled', onForwardSettled);
     };
   }, []);
-
-  const handleConnectWallet = async () => {
-    const pubKey = await connectFreighter();
-    if (pubKey) {
-      setWalletAddress(pubKey);
-    }
-  };
 
   const handleBroadcastRfq = async () => {
     if (!walletAddress) {
@@ -304,230 +320,303 @@ export default function ImporterPortal() {
     }
   };
 
+  const collateral = notional === '' || notionalError ? null : Math.round(notional * MARGIN_RATIO);
+
   return (
-    <div className="min-h-screen p-8 max-w-6xl mx-auto space-y-8">
-      <div className="flex justify-between items-center border-b border-slate-800 pb-4">
-        <div>
-          <h1 className="text-3xl font-bold text-white">Corporate Importer Portal</h1>
-          <p className="text-slate-400 text-sm">Request and manage B2B FX Forward Hedges</p>
-        </div>
-        <div className="flex items-center gap-4">
-          <span
-            className={`text-xs ${socketConnected ? 'text-emerald-400' : 'text-amber-400'}`}
-            role="status"
-          >
-            {socketConnected ? 'RFQ server connected' : 'Connecting to RFQ server…'}
-          </span>
-          {walletAddress ? (
-            <div className="bg-slate-900 border border-slate-800 px-4 py-2 rounded-xl text-emerald-400 font-mono text-xs">
-              🟢 {formatAddress(walletAddress)}
-            </div>
-          ) : (
-            <button
-              onClick={handleConnectWallet}
-              className="bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-md transition-all"
-            >
-              Connect Freighter Wallet
-            </button>
-          )}
-          <Link href="/" className="text-slate-400 hover:text-white text-sm">
-            ← Home
-          </Link>
-        </div>
-      </div>
-
-      {errorMessage && (
-        <div className="bg-red-950/50 border border-red-900 text-red-400 text-sm px-4 py-3 rounded-xl">
-          {errorMessage}
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-        <div className="bg-slate-900/80 p-6 rounded-2xl border border-slate-800 space-y-6">
-          <h2 className="text-xl font-semibold text-white">Submit New RFQ</h2>
-          <div className="space-y-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">Currency Pair</label>
-              <select
-                value={currencyPair}
-                onChange={(e) => setCurrencyPair(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 text-white focus:outline-none focus:border-sky-500"
-              >
-                <option value="NGN/USD">NGN/USD (Nigerian Naira)</option>
-                <option value="ARS/USD">ARS/USD (Argentine Peso)</option>
-                <option value="COP/USD">COP/USD (Colombian Peso)</option>
-                <option value="BRL/USD">BRL/USD (Brazilian Real)</option>
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="rfq-notional" className="block text-xs font-medium text-slate-400 mb-1">
-                Notional Amount (USDC)
-              </label>
-              <input
-                id="rfq-notional"
-                type="number"
-                value={notional}
-                min={NOTIONAL_MIN_USD}
-                max={NOTIONAL_MAX_USD}
-                step={1}
-                required
-                aria-invalid={Boolean(notionalError)}
-                aria-describedby={notionalError ? 'rfq-notional-error' : undefined}
-                onChange={(e) => setNotional(parseNumericInput(e.target.value))}
-                className={`w-full bg-slate-950 border rounded-lg p-3 text-white focus:outline-none ${
-                  notionalError ? 'border-red-700 focus:border-red-500' : 'border-slate-800 focus:border-sky-500'
-                }`}
-              />
-              {notionalError ? (
-                <p id="rfq-notional-error" className="mt-1 text-xs text-red-400">
-                  {notionalError}
-                </p>
-              ) : (
-                notional !== '' && (
-                  <p className="mt-1 text-xs text-slate-500">{formatCurrency(notional)} USDC</p>
-                )
-              )}
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">Hedge Duration (Days)</label>
-              <div className="grid grid-cols-3 gap-2">
-                {[30, 60, 90].map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => setDuration(d)}
-                    className={`py-2 rounded-lg border text-sm font-medium transition-all ${
-                      duration === d
-                        ? 'bg-sky-600 border-sky-500 text-white'
-                        : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {d} Days
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleBroadcastRfq}
-              disabled={!canBroadcast}
-              className="w-full py-4 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:bg-slate-700 disabled:text-slate-400 disabled:cursor-not-allowed text-white font-semibold shadow-lg transition-all"
-            >
-              {isBroadcasting ? 'Broadcasting…' : 'Broadcast RFQ to Desks'}
-            </button>
-            {!walletAddress && (
-              <p className="text-xs text-amber-400 text-center">
-                Connect your Freighter wallet to broadcast an RFQ.
-              </p>
+    <AppShell
+      active="/importer"
+      title="Importer portal"
+      description="Request forward quotes from liquidity desks and lock the exchange rate on a future dollar payment."
+      walletAddress={walletAddress}
+      walletLabel="Importer"
+      isConnecting={isConnecting}
+      onConnect={connect}
+      socketConnected={socketConnected}
+    >
+      <div className="space-y-6">
+        {(connectError || errorMessage) && (
+          <div className="space-y-3">
+            {connectError && (
+              <Notice tone="error" onDismiss={clearConnectError}>
+                {connectError}
+              </Notice>
+            )}
+            {errorMessage && (
+              <Notice tone="error" onDismiss={() => setErrorMessage(null)}>
+                {errorMessage}
+              </Notice>
             )}
           </div>
+        )}
+
+        <div className="grid items-start gap-6 lg:grid-cols-[380px_1fr]">
+          <Panel title="Request a quote" description="Desks see your request the moment you send it.">
+            <form
+              className="space-y-5 px-5 py-5 sm:px-6"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleBroadcastRfq();
+              }}
+            >
+              <Field label="Currency" htmlFor="rfq-pair">
+                <select
+                  id="rfq-pair"
+                  value={currencyPair}
+                  onChange={(e) => setCurrencyPair(e.target.value)}
+                  className={inputClass()}
+                >
+                  {CURRENCY_PAIRS.map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field
+                label="Payment amount (USDC)"
+                htmlFor="rfq-notional"
+                error={notionalError}
+                hint={notional !== '' ? `${formatCurrency(notional)} due to your supplier` : undefined}
+              >
+                <input
+                  id="rfq-notional"
+                  type="number"
+                  inputMode="numeric"
+                  value={notional}
+                  min={NOTIONAL_MIN_USD}
+                  max={NOTIONAL_MAX_USD}
+                  step={1}
+                  required
+                  aria-invalid={Boolean(notionalError)}
+                  aria-describedby={notionalError ? 'rfq-notional-error' : undefined}
+                  onChange={(e) => setNotional(parseNumericInput(e.target.value))}
+                  className={inputClass(Boolean(notionalError))}
+                />
+              </Field>
+
+              <fieldset>
+                <legend className="mb-1.5 text-sm font-medium text-eq-ink">Pay in</legend>
+                <div className="grid grid-cols-3 gap-1 rounded-lg bg-eq-mist p-1">
+                  {[30, 60, 90].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setDuration(d)}
+                      aria-pressed={duration === d}
+                      className={`rounded-md py-2 text-sm font-medium transition-colors ${focusRing} ${
+                        duration === d ? 'bg-white text-eq-ink shadow-sm' : 'text-eq-muted hover:text-eq-ink'
+                      }`}
+                    >
+                      {d} days
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+
+              <div className="rounded-xl bg-eq-canvas px-4 py-3 text-sm">
+                <div className="flex justify-between gap-4">
+                  <span className="text-eq-muted">Collateral you’ll lock</span>
+                  <span className="font-semibold">{collateral === null ? 'None yet' : `${formatCurrency(collateral)} USDC`}</span>
+                </div>
+                <p className="mt-1 text-eq-muted">
+                  {MARGIN_RATIO * 100}% of the payment, deposited when you accept a quote.
+                </p>
+              </div>
+
+              <Button type="submit" size="lg" className="w-full" disabled={!canBroadcast}>
+                {isBroadcasting ? 'Sending request…' : 'Request quotes'}
+              </Button>
+              {!walletAddress && (
+                <p className="text-center text-sm text-eq-muted">Connect your wallet to request quotes.</p>
+              )}
+            </form>
+          </Panel>
+
+          <Panel
+            title="Quotes"
+            description="Accepting a quote deposits your collateral and creates the forward on-chain."
+          >
+            {rfqs.length === 0 ? (
+              <EmptyState title={isLoadingRfqs ? 'Loading your requests…' : 'No open requests'}>
+                {isLoadingRfqs
+                  ? undefined
+                  : 'Send a request and quotes from liquidity desks will appear here as they arrive.'}
+              </EmptyState>
+            ) : (
+              <ul className="divide-y divide-eq-line">
+                {rfqs.map((rfq) => {
+                  const awaitingEscrow = isAwaitingEscrow(rfq);
+                  const quotes = rfq.quotes.filter((q) => !awaitingEscrow || q.status === 'ACCEPTED');
+                  const bestRate = quotes.length > 1 ? Math.min(...quotes.map((q) => Number(q.strikeRate))) : null;
+                  return (
+                    <li key={rfq.id} className="px-5 py-5 sm:px-6">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <p className="font-semibold">{rfq.currencyPair}</p>
+                          <p className="text-sm text-eq-muted">
+                            {formatCurrency(Number(rfq.notionalUsd))} in {rfq.maturityDays} days
+                          </p>
+                        </div>
+                        {awaitingEscrow ? (
+                          <StatusBadge tone="action">Accepted, deposit pending</StatusBadge>
+                        ) : rfq.quotes.length === 0 ? (
+                          <StatusBadge tone="pending">Waiting for quotes</StatusBadge>
+                        ) : (
+                          <StatusBadge tone="neutral">
+                            {rfq.quotes.length} {rfq.quotes.length === 1 ? 'quote' : 'quotes'}
+                          </StatusBadge>
+                        )}
+                      </div>
+
+                      {awaitingEscrow && (
+                        <p className="mt-3 text-sm text-eq-muted">
+                          Your acceptance is recorded. Deposit your collateral to create the forward on-chain.
+                        </p>
+                      )}
+
+                      {quotes.length > 0 && (
+                        <ul className="mt-4 divide-y divide-eq-line rounded-xl border border-eq-line sm:hidden">
+                          {quotes.map((quote) => (
+                            <li key={quote.id} className="space-y-3 px-4 py-3">
+                              <div className="flex items-baseline justify-between gap-3">
+                                <span className="text-lg font-semibold">{formatRate(quote.strikeRate)}</span>
+                                {bestRate !== null && Number(quote.strikeRate) === bestRate && (
+                                  <span className="whitespace-nowrap rounded bg-eq-gold/15 px-1.5 py-0.5 text-xs font-medium text-eq-gold-text">
+                                    Best rate
+                                  </span>
+                                )}
+                              </div>
+                              <dl className="grid grid-cols-3 gap-2 text-sm">
+                                <div>
+                                  <dt className="text-eq-muted">Desk</dt>
+                                  <dd><Address value={quote.deskAddress} /></dd>
+                                </div>
+                                <div>
+                                  <dt className="text-eq-muted">Premium</dt>
+                                  <dd>{Number(quote.premiumPercent)}%</dd>
+                                </div>
+                                <div>
+                                  <dt className="text-eq-muted">Desk collateral</dt>
+                                  <dd>{formatCurrency(Number(quote.deskMarginUsd))}</dd>
+                                </div>
+                              </dl>
+                              <Button
+                                className="w-full"
+                                onClick={() => handleAcceptQuote(rfq, quote)}
+                                disabled={pendingQuoteId !== null}
+                              >
+                                {pendingQuoteId === quote.id
+                                  ? 'Depositing…'
+                                  : awaitingEscrow
+                                    ? 'Deposit collateral'
+                                    : 'Accept and deposit'}
+                              </Button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {quotes.length > 0 && (
+                        <div className="mt-4 relative hidden overflow-x-auto rounded-xl border border-eq-line sm:block">
+                          <table className="w-full text-sm">
+                            <thead className={tableHead}>
+                              <tr>
+                                <th scope="col" className="px-4 py-2.5 font-medium">Desk</th>
+                                <th scope="col" className="px-4 py-2.5 font-medium">Rate</th>
+                                <th scope="col" className="px-4 py-2.5 font-medium">Premium</th>
+                                <th scope="col" className="px-4 py-2.5 font-medium">Desk collateral</th>
+                                <th scope="col" className="px-4 py-2.5"><span className="sr-only">Action</span></th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-eq-line">
+                              {quotes.map((quote) => (
+                                <tr key={quote.id}>
+                                  <td className="px-4 py-3">
+                                    <Address value={quote.deskAddress} />
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    <span className="font-semibold">{formatRate(quote.strikeRate)}</span>
+                                    {bestRate !== null && Number(quote.strikeRate) === bestRate && (
+                                      <span className="ml-2 whitespace-nowrap rounded bg-eq-gold/15 px-1.5 py-0.5 text-xs font-medium text-eq-gold-text">
+                                        Best rate
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-3 text-eq-muted">{Number(quote.premiumPercent)}%</td>
+                                  <td className="px-4 py-3 text-eq-muted">{formatCurrency(Number(quote.deskMarginUsd))}</td>
+                                  <td className="px-4 py-3 text-right">
+                                    <Button
+                                      size="sm"
+                                      onClick={() => handleAcceptQuote(rfq, quote)}
+                                      disabled={pendingQuoteId !== null}
+                                    >
+                                      {pendingQuoteId === quote.id
+                                        ? 'Depositing…'
+                                        : awaitingEscrow
+                                          ? 'Deposit collateral'
+                                          : 'Accept and deposit'}
+                                    </Button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Panel>
         </div>
 
-        <div className="bg-slate-900/80 p-6 rounded-2xl border border-slate-800 space-y-6">
-          <h2 className="text-xl font-semibold text-white">Live Quotes & Pending RFQs</h2>
-          {rfqs.length === 0 ? (
-            <div className="text-slate-500 text-sm text-center py-12 border border-dashed border-slate-800 rounded-xl">
-              {isLoadingRfqs ? 'Loading your RFQs…' : 'No active RFQs broadcasted yet.'}
-            </div>
+        <Panel title="Your forward contracts" description="Read directly from the escrow contract on Stellar.">
+          {activeHedges.length === 0 ? (
+            <EmptyState title={isLoadingHedges ? 'Loading your contracts…' : 'No forward contracts yet'}>
+              {isLoadingHedges ? undefined : 'Accept a quote and your forward will appear here once it is on-chain.'}
+            </EmptyState>
           ) : (
-            <div className="space-y-4">
-              {rfqs.map((rfq) => (
-                <div key={rfq.id} className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-3">
-                  <div className="flex justify-between items-center">
-                    <span className="font-semibold text-white">{rfq.currencyPair}</span>
-                    <span className="text-xs bg-sky-500/20 text-sky-400 px-2 py-1 rounded font-mono">
-                      {formatCurrency(rfq.notionalUsd)} ({rfq.maturityDays}d)
-                    </span>
-                  </div>
-
-                  {isAwaitingEscrow(rfq) && (
-                    <p className="text-xs text-amber-400">
-                      Quote accepted — create the on-chain escrow to lock your margin.
-                    </p>
-                  )}
-                  {rfq.quotes.length === 0 ? (
-                    <p className="text-xs text-slate-500 italic">Waiting for OTC liquidity desks to quote rate...</p>
-                  ) : (
-                    <div className="space-y-2 pt-2 border-t border-slate-900">
-                      {rfq.quotes
-                        .filter((quote) => !isAwaitingEscrow(rfq) || quote.status === 'ACCEPTED')
-                        .map((quote) => (
-                        <div
-                          key={quote.id}
-                          className="flex justify-between items-center bg-slate-900 p-2.5 rounded-lg text-xs"
-                        >
-                          <div>
-                            <span className="text-slate-400">Desk: </span>
-                            <span className="text-white font-mono">{formatAddress(quote.deskAddress)}</span>
-                            <span className="mx-2 text-slate-600">|</span>
-                            <span className="text-emerald-400 font-bold">Rate: {quote.strikeRate}</span>
-                          </div>
-                          <button
-                            onClick={() => handleAcceptQuote(rfq, quote)}
-                            disabled={pendingQuoteId === quote.id}
-                            className="bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:cursor-wait text-white px-3 py-1.5 rounded font-semibold transition-all"
-                          >
-                            {pendingQuoteId === quote.id
-                              ? 'Depositing…'
-                              : isAwaitingEscrow(rfq)
-                                ? 'Create Escrow'
-                                : 'Accept & Deposit'}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
+            <div className="relative overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className={tableHead}>
+                  <tr>
+                    <th scope="col" className={`${tableCell} font-medium`}>Contract</th>
+                    <th scope="col" className={`${tableCell} font-medium`}>Currency</th>
+                    <th scope="col" className={`${tableCell} font-medium`}>Amount</th>
+                    <th scope="col" className={`${tableCell} font-medium`}>Locked rate</th>
+                    <th scope="col" className={`${tableCell} font-medium`}>Desk</th>
+                    <th scope="col" className={`${tableCell} font-medium`}>Status</th>
+                    <th scope="col" className={`${tableCell} font-medium`}>Transaction</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-eq-line">
+                  {activeHedges.map((hedge) => {
+                    const status = HEDGE_STATUS[hedge.status] ?? { label: hedge.status, tone: 'neutral' as Tone };
+                    return (
+                      <tr key={hedge.id}>
+                        <td className={`${tableCell} font-medium`}>#{hedge.id}</td>
+                        <td className={tableCell}>{hedge.pair}</td>
+                        <td className={tableCell}>{formatCurrency(hedge.notional)}</td>
+                        <td className={`${tableCell} font-medium`}>{formatRate(hedge.strikeRate)}</td>
+                        <td className={tableCell}>
+                          {hedge.desk ? <Address value={hedge.desk} /> : <span className="text-eq-muted">Not funded</span>}
+                        </td>
+                        <td className={tableCell}>
+                          <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+                        </td>
+                        <td className={tableCell}>
+                          <TxLink hash={hedge.txHash} />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
-        </div>
+        </Panel>
       </div>
-
-      <div className="bg-slate-900/80 p-6 rounded-2xl border border-slate-800 space-y-4">
-        <h2 className="text-xl font-semibold text-white">Active Forward Contracts</h2>
-        {activeHedges.length === 0 ? (
-          <div className="text-slate-500 text-sm text-center py-8">
-            {isLoadingHedges
-              ? 'Loading your forward contracts from Soroban…'
-              : 'No active on-chain hedges. Accept a desk quote above to deploy escrow.'}
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-slate-400">
-              <thead className="bg-slate-950 text-slate-300 uppercase text-xs">
-                <tr>
-                  <th className="p-3">Contract ID</th>
-                  <th className="p-3">Pair</th>
-                  <th className="p-3">Notional</th>
-                  <th className="p-3">Strike Rate</th>
-                  <th className="p-3">Desk Address</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3">Tx Hash</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activeHedges.map((hedge) => (
-                  <tr key={hedge.id} className="border-b border-slate-800/50">
-                    <td className="p-3 font-mono text-sky-400">{hedge.id}</td>
-                    <td className="p-3 font-semibold text-white">{hedge.pair}</td>
-                    <td className="p-3">{formatCurrency(hedge.notional)}</td>
-                    <td className="p-3 text-white font-mono">{hedge.strikeRate}</td>
-                    <td className="p-3 font-mono">{hedge.desk ? formatAddress(hedge.desk) : '—'}</td>
-                    <td className="p-3 text-emerald-400 font-semibold">{HEDGE_STATUS_LABELS[hedge.status] ?? hedge.status}</td>
-                    <td className="p-3 font-mono text-xs text-slate-500">
-                      {hedge.txHash ? formatAddress(hedge.txHash) : '—'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </div>
+    </AppShell>
   );
 }

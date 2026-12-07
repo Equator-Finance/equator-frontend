@@ -1,30 +1,12 @@
 import Link from 'next/link';
-import localFont from 'next/font/local';
 import ForwardTicket from '@/components/landing/ForwardTicket';
+import Mark from '@/components/Mark';
 import { MARGIN_RATIO } from '@/lib/terms';
-
-// Self-hosted (OFL, via @fontsource-variable) so builds don't depend on
-// fetching Google Fonts, which intermittently failed in CI.
-const display = localFont({
-  src: '../../node_modules/@fontsource-variable/schibsted-grotesk/files/schibsted-grotesk-latin-wght-normal.woff2',
-  weight: '400 900',
-  variable: '--font-display',
-  display: 'swap',
-});
 
 const GITHUB = 'https://github.com/Equator-Finance';
 
 const focusRing =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-eq-ledger';
-
-function Mark({ className = '' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 32 32" aria-hidden="true" className={className}>
-      <circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" strokeWidth="2.5" />
-      <line x1="1" y1="16" x2="31" y2="16" stroke="#D99A16" strokeWidth="3" />
-    </svg>
-  );
-}
 
 const STEPS = [
   {
@@ -70,7 +52,7 @@ const CHECKLIST = [
 
 export default function Home() {
   return (
-    <div className={`${display.variable} min-h-screen bg-eq-canvas font-display text-eq-ink antialiased`}>
+    <div className="min-h-screen bg-eq-canvas text-eq-ink">
       <a
         href="#main"
         className={`sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-white focus:px-3 focus:py-2 ${focusRing}`}
