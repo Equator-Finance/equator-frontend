@@ -9,75 +9,134 @@
 
 ---
 
+## 🟢 Live Demo (Stellar testnet)
+
+* **Landing page:** [equator-frontend.onrender.com](https://equator-frontend.onrender.com)
+* **Importer portal:** [/importer](https://equator-frontend.onrender.com/importer): request quotes, compare desks, accept and deposit margin, track forwards read from the chain.
+* **Desk terminal:** [/desk](https://equator-frontend.onrender.com/desk): see incoming requests live, quote a rate, and fund collateral on trades you win.
+
+You need [Freighter](https://www.freighter.app) set to Testnet and a wallet holding the demo USDC. See `scripts/demo-wallet.sh` in [`equator-backend`](https://github.com/Equator-Finance/equator-backend#-testnet-demo-deployment).
+
+---
+
 ## 🎯 Repository Scope & Overview
 
 `equator-frontend` delivers an institutional-grade web application tailored for two distinct user personas:
-1. **Corporate Importers (CFO Portal):** A clean financial dashboard to create RFQs, view active FX hedges, and monitor margin safety.
-2. **OTC Market Makers (Desk Terminal):** A professional trading interface to view incoming RFQ flows, quote rates, and manage collateral portfolios.
+1. **Corporate Importers (Importer portal):** Create RFQs, compare desk quotes, and view active FX hedges.
+2. **OTC Market Makers (Desk terminal):** View incoming RFQ flow, quote rates, and fund collateral.
 
 ### Tech Stack:
-* **Framework:** Next.js (React 18+, App Router)
+* **Framework:** Next.js 14 (App Router), React 18
 * **Language:** TypeScript
-* **Styling & Components:** **Tailwind CSS**, **Shadcn UI** (Radix Primitives)
-* **Wallet Connection:** `@stellar/freighter-api`, Albedo SDK, WalletConnect
-* **Stellar Integration:** `@stellar/stellar-sdk`
-* **Icons & Charts:** Lucide Icons, Recharts
+* **Styling:** Tailwind CSS with the `eq-*` design tokens (see below) and Schibsted Grotesk, self-hosted via `@fontsource-variable/schibsted-grotesk`
+* **Wallet:** `@stellar/freighter-api` (Albedo and WalletConnect are planned)
+* **Stellar Integration:** `@stellar/stellar-sdk` (Soroban transaction building, simulation and reads)
+* **Realtime:** `socket.io-client` connected to the backend's `/rfq` namespace
 
 ---
 
 ## 🏗 Frontend Architecture
 
-The web application is structured around dual persona portals sharing a unified Stellar wallet and WebSockets connection layer.
-
 ```mermaid
 graph TD
-    subgraph User Views ["Next.js App Pages"]
-        ImporterPortal["/importer\n(CFO Dashboard & RFQ Wizard)"]
-        DeskTerminal["/desk\n(Market Maker Trading Orderbook)"]
-        HedgeDetail["/contract/[id]\n(Live Position & Yield Analytics)"]
+    subgraph Pages ["Next.js App Router"]
+        Landing["/\n(Landing page & forward ticket simulator)"]
+        ImporterPortal["/importer\n(RFQ form, quotes, forward contracts)"]
+        DeskTerminal["/desk\n(Incoming requests, quoting, won trades)"]
     end
 
-    subgraph State Management ["Client State & Hooks Layer"]
-        WalletContext["Stellar Wallet Context\n(Freighter / Albedo Connection)"]
-        RFQState["RFQ State Machine\n(WebSockets Session Sync)"]
-        YieldState["Yield Accrual Calculator"]
+    subgraph Lib ["src/lib"]
+        Wallet["useWallet / freighter.ts\n(Freighter connection & signing)"]
+        Socket["socket.ts\n(Socket.IO /rfq client, authenticate-then-load)"]
+        Escrow["escrow.ts\n(create_forward, fund_desk_margin, get_forward)"]
     end
 
-    subgraph External Libraries ["Stellar & Backend Integrations"]
-        StellarSDK["@stellar/stellar-sdk"]
-        FreighterAPI["@stellar/freighter-api"]
-        WSClient["WebSocket Client\n(equator-backend connection)"]
-        AnchorSDK["Stellar SEP-24 Anchor Client"]
+    subgraph External ["External"]
+        Backend["equator-backend\n(RFQ gateway)"]
+        Soroban["Soroban RPC\n(Escrow contract)"]
+        Freighter["Freighter extension"]
     end
 
-    ImporterPortal --> RFQState
-    DeskTerminal --> RFQState
-    ImporterPortal --> WalletContext
-    DeskTerminal --> WalletContext
-
-    WalletContext <--> FreighterAPI
-    RFQState <--> WSClient
-    HedgeDetail <--> StellarSDK
-    ImporterPortal <--> AnchorSDK
+    ImporterPortal --> Wallet
+    DeskTerminal --> Wallet
+    ImporterPortal --> Socket
+    DeskTerminal --> Socket
+    ImporterPortal --> Escrow
+    DeskTerminal --> Escrow
+    Wallet <--> Freighter
+    Socket <--> Backend
+    Escrow <--> Soroban
 ```
 
 ---
 
-## 🛠 Project Structure (Target)
+## 🛠 Project Structure
 
 ```text
 equator-frontend/
 ├── src/
+│   ├── app/
+│   │   ├── page.tsx           # Landing page
+│   │   ├── importer/page.tsx  # Importer portal
+│   │   ├── desk/page.tsx      # Desk terminal
+│   │   ├── layout.tsx         # Font, metadata, global shell
+│   │   └── globals.css
 │   ├── components/
-│   │   ├── importer/    # RFQ wizard, hedge portfolio, health indicators
-│   │   ├── desk/        # Orderbook terminal, rate quote form, desk analytics
-│   │   ├── wallet/      # Freighter, Albedo, & WalletConnect connectors
-│   │   └── common/      # Tailwind & Shadcn UI design system components
-│   ├── pages/ (or app/) # Next.js route pages
-│   └── lib/stellar/     # Soroban SDK wrappers & transaction builders
-├── public/              # Static assets & brand media
+│   │   ├── AppShell.tsx       # Header, workspace switcher, wallet & live status
+│   │   ├── ui.tsx             # Button, Panel, Field, StatusBadge, Notice, TxLink…
+│   │   ├── Mark.tsx           # Logo
+│   │   └── landing/ForwardTicket.tsx
+│   └── lib/
+│       ├── escrow.ts          # Escrow calls: create_forward, fund_desk_margin, get_forward
+│       ├── socket.ts          # RFQ socket client
+│       ├── freighter.ts       # Freighter connection helpers
+│       ├── useWallet.ts       # Wallet connection hook
+│       ├── terms.ts           # MARGIN_RATIO (10%)
+│       ├── validation.ts      # Form limits & parsing
+│       ├── dashboard.ts       # Known contracts, on-chain forward loading, live event types
+│       └── stellar.ts         # Network constants & formatting
+├── .env.local.example
 └── README.md
 ```
+
+---
+
+## ⚙️ Running Locally
+
+```bash
+cp .env.local.example .env.local   # set NEXT_PUBLIC_ESCROW_CONTRACT_ID
+npm install
+npm run dev                        # http://localhost:3000
+npm run build && npm run lint
+```
+
+| Variable | Purpose |
+| --- | --- |
+| `NEXT_PUBLIC_BACKEND_URL` | Base URL of `equator-backend` (Socket.IO). |
+| `NEXT_PUBLIC_SOROBAN_RPC_URL` | Soroban RPC endpoint. |
+| `NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE` | Network passphrase (Testnet by default). |
+| `NEXT_PUBLIC_ESCROW_CONTRACT_ID` | Deployed escrow contract. The USDC token and oracle are read from the contract, so they need no variables. |
+
+`NEXT_PUBLIC_*` values are inlined at build time, and only when read as literal `process.env.NAME` expressions, so a change needs a rebuild. On Render this is the `equator-frontend` service in the backend's [`render.yaml`](https://github.com/Equator-Finance/equator-backend/blob/main/render.yaml).
+
+---
+
+## 🎨 Design System
+
+Tokens live in `tailwind.config.js` under `eq-*`:
+
+| Token | Hex | Use |
+| --- | --- | --- |
+| `eq-canvas` | `#F4F6F3` | Page background |
+| `eq-mist` | `#E6EBE5` | Segmented controls, quiet fills |
+| `eq-line` | `#CFD6CE` | Borders and dividers |
+| `eq-ink` | `#0E1C19` | Text |
+| `eq-muted` | `#56645F` | Secondary text |
+| `eq-ledger` / `eq-ledger-hover` | `#0B4A3A` / `#0F5E4A` | Primary actions, focus rings |
+| `eq-gold` / `eq-gold-text` | `#D99A16` / `#8A5E00` | Highlights such as "Best rate" |
+| `eq-gain` | `#1F9D63` | Live and positive states |
+
+Build dashboards from the primitives in `src/components/ui.tsx` rather than raw markup, so focus states, status tones and table spacing stay consistent.
 
 ---
 
@@ -86,10 +145,10 @@ equator-frontend/
 ### Phase 1: CFO Portal & OTC Trading Terminal
 * **Goal:** Deliver an intuitive UI for negotiating RFQs, connecting wallets, and managing USDC escrow contracts.
 * **Key Tasks & Deliverables:**
-  * **Wallet Integration:** Integrate `@stellar/freighter-api` and `@stellar/stellar-sdk` for seamless transaction signing.
-  * **Importer RFQ Wizard:** Interactive form for CFOs to select currency pairs (e.g., NGN/USD), notional amount, and maturity duration (30/60/90 days).
-  * **OTC Desk Terminal:** Orderbook UI for desks to view open RFQs, set forward rates, and approve margin locking.
-  * **Active Hedge Dashboard:** Real-time summary displaying locked margin, contract status, strike rate, and settlement countdown.
+  * **Wallet Integration:** ✅ Integrate `@stellar/freighter-api` and `@stellar/stellar-sdk` for seamless transaction signing.
+  * **Importer RFQ Wizard:** ✅ Interactive form for CFOs to select currency pairs (e.g., NGN/USD), notional amount, and maturity duration (30/60/90 days).
+  * **OTC Desk Terminal:** ✅ Orderbook UI for desks to view open RFQs, set forward rates, and approve margin locking.
+  * **Active Hedge Dashboard:** ✅ Forward contracts read from the escrow (pair, notional, strike, desk, status, transaction). A settlement countdown is still to come.
 
 ### Phase 2: Yield & Risk Analytics Dashboard
 * **Goal:** Visualize the financial benefits of yield rehypothecation and position safety.
