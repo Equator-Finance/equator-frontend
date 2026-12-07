@@ -11,9 +11,9 @@
 
 ## 🟢 Live Demo (Stellar testnet)
 
-* **Landing page:** [equator-frontend.onrender.com](https://equator-frontend.onrender.com)
-* **Importer portal:** [/importer](https://equator-frontend.onrender.com/importer): request quotes, compare desks, accept and deposit margin, track forwards read from the chain.
-* **Desk terminal:** [/desk](https://equator-frontend.onrender.com/desk): see incoming requests live, quote a rate, and fund collateral on trades you win.
+* **Landing page:** [equatorfinance.vercel.app](https://equatorfinance.vercel.app)
+* **Importer portal:** [/importer](https://equatorfinance.vercel.app/importer): request quotes, compare desks, accept and deposit margin, track forwards read from the chain.
+* **Desk terminal:** [/desk](https://equatorfinance.vercel.app/desk): see incoming requests live, quote a rate, and fund collateral on trades you win.
 
 You need [Freighter](https://www.freighter.app) set to Testnet and a wallet holding the demo USDC. See `scripts/demo-wallet.sh` in [`equator-backend`](https://github.com/Equator-Finance/equator-backend#-testnet-demo-deployment).
 
@@ -117,7 +117,11 @@ npm run build && npm run lint
 | `NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE` | Network passphrase (Testnet by default). |
 | `NEXT_PUBLIC_ESCROW_CONTRACT_ID` | Deployed escrow contract. The USDC token and oracle are read from the contract, so they need no variables. |
 
-`NEXT_PUBLIC_*` values are inlined at build time, and only when read as literal `process.env.NAME` expressions, so a change needs a rebuild. On Render this is the `equator-frontend` service in the backend's [`render.yaml`](https://github.com/Equator-Finance/equator-backend/blob/main/render.yaml).
+`NEXT_PUBLIC_*` values are inlined at build time, and only when read as literal `process.env.NAME` expressions, so a change needs a rebuild.
+
+### Deployment
+
+The app is hosted on **Vercel** (project `equatorfinance`, domain [equatorfinance.vercel.app](https://equatorfinance.vercel.app)). `vercel.json` pins the Next.js framework preset. The four variables above are set for Production and Preview in the Vercel project settings; after changing one, redeploy. With the GitHub integration connected, every push to `main` deploys to production and every PR gets a preview URL. Without it, deploy from this folder with `vercel deploy --prod`. The backend stays on Render.
 
 ---
 

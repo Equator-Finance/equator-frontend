@@ -15,7 +15,7 @@ const description =
   'Equator lets businesses in emerging markets lock the exchange rate on future dollar payments. Importers and liquidity desks post USDC collateral, and a Stellar smart contract settles the difference at maturity.';
 
 export const metadata: Metadata = {
-  metadataBase: new URL('https://equator-frontend.onrender.com'),
+  metadataBase: new URL('https://equatorfinance.vercel.app'),
   title: 'Equator Finance | Lock tomorrow’s exchange rate today',
   description,
   openGraph: {
